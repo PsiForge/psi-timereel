@@ -1,8 +1,14 @@
 [Unit]
 Description=TimeReel capture agent
 Documentation=https://github.com/PsiForge/psi-timereel
-PartOf=graphical-session.target
+# Where the desktop starts graphical-session.target (GNOME, KDE) the agent
+# starts after it. Desktops without it (i3, other plain window managers) start
+# the agent from default.target; if DISPLAY is not in the manager's environment
+# yet the agent exits and Restart=on-failure tries again. Keep retrying for
+# about 2.5 minutes (30 starts, 5 s apart) after login.
 After=graphical-session.target
+StartLimitIntervalSec=300
+StartLimitBurst=30
 
 [Service]
 Type=simple
@@ -13,4 +19,4 @@ NoNewPrivileges=yes
 MemoryHigh=64M
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=default.target graphical-session.target

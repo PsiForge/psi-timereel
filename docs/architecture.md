@@ -10,7 +10,7 @@ The project is one Rust Cargo workspace with three programs:
 
 | Program | How it runs | Job |
 |---|---|---|
-| `timereel-agent` | systemd user service, started with the graphical session | capture, encrypt, store, retention. It knows only the public key. |
+| `timereel-agent` | systemd user service, started with the user session (`default.target`); it waits for the display | capture, encrypt, store, retention. It knows only the public key. |
 | `timereel-tray` | XDG autostart at login | tray icon with state, pause/resume, open, quit |
 | `timereel` | on demand, from the tray or the app menu | first set-up, unlock, timeline, search, settings. Also has the `timereel purge-data` command. |
 
@@ -49,6 +49,8 @@ The agent runs on a single-threaded tokio runtime. It sleeps until the next tick
 4. Capture all monitors with the `ScreenSource`. Stitch them following the monitor layout, scale to the configured width, and make a thumbnail.
 5. Ask the `ActiveWindowSource` again. If an excluded app became active during the capture, throw the frame away.
 6. Encode the image and thumbnail, build the metadata JSON, encrypt all three parts with the public key, and write the container atomically.
+
+Start and restart: the unit is `WantedBy=default.target` (and `graphical-session.target`, with `After=` on it), because window managers such as i3 never start `graphical-session.target`. At start the agent detects the session once (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`). If it finds no display (the user manager may start it before the desktop imported its environment) it logs `NoDisplay` and exits with a non-zero code, before it claims its bus name. `Restart=on-failure` with `RestartSec=5` and `StartLimitIntervalSec=300`/`StartLimitBurst=30` then starts it again for about 2.5 minutes, each time with the manager environment of that moment. SIGTERM (logout, `systemctl --user stop`) ends the agent with code 0, so it is not restarted. A suspend never ends the agent (see below).
 
 Scheduling uses wall-clock times: next tick = last tick + interval. The agent also listens to logind `PrepareForSleep`, so it reschedules after a suspend. Retention runs once at start and then every 24 hours.
 

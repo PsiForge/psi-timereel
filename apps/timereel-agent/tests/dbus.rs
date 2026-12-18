@@ -371,3 +371,74 @@ fn prepare_for_sleep_false_calls_the_resume_callback() {
         logind_conn.graceful_shutdown().await;
     });
 }
+
+#[test]
+fn suspend_and_resume_keep_the_agent_running_and_reschedule_the_tick() {
+    run(async {
+        let env = Env::new().await;
+        let logind_conn = connection::Builder::address(env.bus.address.as_str())
+            .name("org.freedesktop.login1")
+            .serve_at("/org/freedesktop/login1", FakeLogind)
+            .build()
+            .await
+            .unwrap();
+        let agent = start_agent(&env).await;
+        let proxy = client(&env).await;
+        let handle = agent.handle.clone();
+        let watcher_conn = env.bus.connect().await;
+        let watcher = tokio::task::spawn_local(async move {
+            logind::watch_sleep(&watcher_conn, move || handle.notify_resumed()).await
+        });
+        let iface = logind_conn
+            .object_server()
+            .interface::<_, FakeLogind>("/org/freedesktop/login1")
+            .await
+            .unwrap();
+        // Suspend: PrepareForSleep(true), the wall clock jumps over three
+        // ticks while the machine sleeps, then PrepareForSleep(false).
+        // Repeat the pair until the watcher is subscribed.
+        let start = Instant::now();
+        loop {
+            FakeLogind::prepare_for_sleep(iface.signal_emitter(), true)
+                .await
+                .unwrap();
+            FakeLogind::prepare_for_sleep(iface.signal_emitter(), false)
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if start.elapsed() > Duration::from_millis(300) {
+                break;
+            }
+        }
+        assert!(!agent.task.is_finished(), "the agent exited on resume");
+        assert!(!watcher.is_finished());
+        assert_eq!(proxy.state().await.unwrap(), "recording");
+        assert_eq!(proxy.last_capture_time().await.unwrap(), 0);
+
+        // After the wake-up the next tick is still scheduled and runs.
+        agent.clock.advance(15 * MIN);
+        let start = Instant::now();
+        while proxy.last_capture_time().await.unwrap() == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "no tick after resume"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let first = proxy.last_capture_time().await.unwrap();
+        // And the tick after that is scheduled too.
+        agent.clock.advance(5 * MIN);
+        let start = Instant::now();
+        while proxy.last_capture_time().await.unwrap() == first {
+            assert!(start.elapsed() < Duration::from_secs(3), "no second tick");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!agent.task.is_finished());
+
+        watcher.abort();
+        let _ = watcher.await;
+        drop(iface);
+        agent.stop().await;
+        logind_conn.graceful_shutdown().await;
+    });
+}

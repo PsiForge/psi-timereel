@@ -48,6 +48,18 @@ fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> Result<(), String> {
+    // Detect the session first. The user manager can start the agent at
+    // `default.target`, before the desktop has put `DISPLAY` or
+    // `WAYLAND_DISPLAY` into its environment. The session is read only once,
+    // so without a display the agent exits with a failure; systemd's
+    // `Restart=on-failure` starts it again with the then-current environment.
+    let session = timereel_capture::detect_session();
+    if session == Session::None {
+        return Err("NoDisplay: no display found (DISPLAY, WAYLAND_DISPLAY and \
+                    XDG_SESSION_TYPE give no graphical session); exiting so that systemd \
+                    starts the agent again"
+            .to_string());
+    }
     let store = Store::at_default_location().map_err(|e| format!("no data directory: {e}"))?;
     let bus = zbus::Connection::session()
         .await
@@ -63,7 +75,6 @@ async fn run() -> Result<(), String> {
         }
     };
     let lock = DbusLockSource::start(system.clone(), Some(bus.clone())).await;
-    let session = timereel_capture::detect_session();
     tracing::info!(session = ?session, "session detected");
     let (screen, window) = screen_and_window(session);
     let runner = CycleRunner::new(screen, window, Box::new(lock), Box::new(store.clone()))

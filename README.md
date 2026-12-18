@@ -37,7 +37,21 @@ The package installs the three programs in `/usr/bin`, the user unit `/usr/lib/s
 3. The **recovery key** is shown once. Write it down or put it in a password manager, tick the box and continue.
 4. TimeReel saves the key file, writes the public key to `config.toml` and runs `systemctl --user enable --now timereel-agent.service`. Capture starts; the tray icon shows the state (green disc: recording, grey bars: paused, red: error or permission missing).
 
+The unit is wanted by `default.target`, so it starts with your user session on any desktop, also where `graphical-session.target` is never started (i3 and other plain window managers). If it starts before the display is known it logs `NoDisplay` and exits, and systemd starts it again every 5 seconds for about 2.5 minutes until `DISPLAY` or `WAYLAND_DISPLAY` is available.
+
 Check the service with `systemctl --user status timereel-agent.service`. Logs go to the journal (`journalctl --user -u timereel-agent.service`); set `TIMEREEL_LOG=debug` for more.
+
+### Window managers without systemd session integration (i3, ...)
+
+The agent needs `DISPLAY` (and `XAUTHORITY` if you use one) in the systemd user manager's environment. Desktops like GNOME and KDE do this for you. On i3 and similar, add this near the top of your session start (for i3, an `exec --no-startup-id` line in the config, or `~/.xsessionrc` / `~/.xinitrc` before the window manager starts):
+
+```sh
+dbus-update-activation-environment --systemd DISPLAY XAUTHORITY
+```
+
+Until then the agent exits with `NoDisplay` and is retried (see above). If you run `systemctl --user enable` after logging in, start it once with `systemctl --user start timereel-agent.service`.
+
+The tray icon is started by XDG autostart (`/etc/xdg/autostart/timereel-tray.desktop`), which i3 does not run by itself. Run an XDG autostart runner, for example `dex`: `exec --no-startup-id dex --autostart --environment i3`. The tray also needs a StatusNotifier host (a bar with a tray, such as i3bar with `tray_output`, or `snixembed`). Capture works without the tray.
 
 ## Recovery key
 

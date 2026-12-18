@@ -48,7 +48,15 @@ echo "== the unit is a user unit"
 unit=/usr/lib/systemd/user/timereel-agent.service
 if grep -Eq '^[[:space:]]*User=' "$unit"; then fail "$unit has a User= line"; fi
 grep -q '^ExecStart=/usr/bin/timereel-agent$' "$unit" || fail "unexpected ExecStart in $unit"
-grep -q '^WantedBy=graphical-session.target$' "$unit" || fail "$unit has no [Install] WantedBy"
+# i3 and other plain window managers never start graphical-session.target.
+grep -Eq '^WantedBy=.*\bdefault\.target\b' "$unit" || fail "$unit is not WantedBy=default.target"
+if grep -Eq '^PartOf=' "$unit"; then fail "$unit has PartOf=, which would stop it with the session target"; fi
+grep -Eq '^Restart=on-failure$' "$unit" || fail "$unit has no Restart=on-failure"
+grep -Eq '^StartLimitIntervalSec=[0-9]+' "$unit" || fail "$unit has no StartLimitIntervalSec"
+burst=$(sed -n 's/^StartLimitBurst=\([0-9][0-9]*\)$/\1/p' "$unit")
+delay=$(sed -n 's/^RestartSec=\([0-9][0-9]*\)$/\1/p' "$unit")
+[ -n "$burst" ] && [ -n "$delay" ] || fail "$unit needs StartLimitBurst and RestartSec in whole seconds"
+[ $((burst * delay)) -ge 120 ] || fail "$unit stops retrying within 2 minutes ($burst starts, ${delay}s apart)"
 for system_dir in /usr/lib/systemd/system /lib/systemd/system /etc/systemd/system; do
     [ -z "$(ls "$system_dir" 2>/dev/null | grep -i timereel || true)" ] || fail "a TimeReel unit is installed as a system unit in $system_dir"
 done
